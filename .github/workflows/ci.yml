@@ -1,0 +1,26 @@
+name: CI - OS, Network & Architecture Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - name: Run Python OS & Network test suite
+        run: python -m unittest discover -s tests -v
+      - name: Compile and run Java CPU Cache Simulator tests
+        run: |
+          javac java-arch/CacheSimulator.java
+          java -cp java-arch CacheSimulator --test
