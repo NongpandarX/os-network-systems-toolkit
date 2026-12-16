@@ -10,9 +10,11 @@ from src.systems.net_tools import RawSocketHttpServer, allocate_vlsm, analyze_ci
 from src.systems.os_sim import (
     Process,
     bankers_safety_check,
+    detect_wait_for_deadlock,
     schedule_fcfs,
     schedule_round_robin,
     schedule_sjf,
+    schedule_srtf,
     simulate_paging,
 )
 
@@ -31,6 +33,22 @@ class TestOsAndNetworkToolkit(unittest.TestCase):
         self.assertEqual(fcfs["processes"]["P1"]["completion"], 5)
         self.assertLessEqual(sjf["avg_waiting"], fcfs["avg_waiting"])
         self.assertEqual(rr["processes"]["P3"]["completion"], 5)
+
+        srtf = schedule_srtf([Process("P1", 0, 8), Process("P2", 1, 4), Process("P3", 2, 2)])
+        self.assertEqual(srtf["processes"]["P3"]["completion"], 4)
+        self.assertEqual(srtf["processes"]["P2"]["completion"], 7)
+
+    def test_lfu_and_wait_for_deadlock(self):
+        lfu = simulate_paging([1, 2, 1, 1, 3, 4], capacity=2, policy="lfu")
+        self.assertGreater(lfu["hits"], 0)
+
+        has_deadlock, cycle = detect_wait_for_deadlock({"P1": ["P2"], "P2": ["P3"], "P3": ["P1"]})
+        self.assertTrue(has_deadlock)
+        self.assertGreaterEqual(len(cycle), 4)
+
+        no_deadlock, empty = detect_wait_for_deadlock({"P1": ["P2"], "P2": ["P3"], "P3": []})
+        self.assertFalse(no_deadlock)
+        self.assertEqual(empty, [])
 
     def test_virtual_memory_paging_optimal_beats_fifo(self):
         refs = [7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2, 1, 2, 0, 1, 7, 0, 1]

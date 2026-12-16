@@ -104,13 +104,41 @@ def schedule_round_robin(processes: list[Process], quantum: int = 2) -> dict:
     return _summarize(processes, completion, timeline)
 
 
+def schedule_srtf(processes: list[Process]) -> dict:
+    """Shortest Remaining Time First (Preemptive SJF) CPU scheduler."""
+    ordered = sorted(processes, key=lambda p: (p.arrival, p.pid))
+    rem = {p.pid: p.burst for p in ordered}
+    completion: dict[str, int] = {}
+    timeline: list[tuple[str, int, int]] = []
+    time = 0
+
+    while len(completion) < len(ordered):
+        ready = [p for p in ordered if p.arrival <= time and rem[p.pid] > 0]
+        if not ready:
+            time = min(p.arrival for p in ordered if rem[p.pid] > 0)
+            continue
+        chosen = min(ready, key=lambda p: (rem[p.pid], p.arrival, p.pid))
+        if timeline and timeline[-1][0] == chosen.pid and timeline[-1][2] == time:
+            pid, start, _ = timeline[-1]
+            timeline[-1] = (pid, start, time + 1)
+        else:
+            timeline.append((chosen.pid, time, time + 1))
+        rem[chosen.pid] -= 1
+        time += 1
+        if rem[chosen.pid] == 0:
+            completion[chosen.pid] = time
+
+    return _summarize(processes, completion, timeline)
+
+
 def simulate_paging(reference_string: list[int], capacity: int, policy: str = "lru") -> dict:
-    """Simulates FIFO, LRU, or Optimal virtual memory page replacement."""
+    """Simulates FIFO, LRU, LFU, or Optimal virtual memory page replacement."""
     if capacity <= 0:
         raise ValueError("capacity must be positive")
     frames: list[int] = []
     fifo_order: deque[int] = deque()
     last_used: dict[int, int] = {}
+    freq: dict[int, int] = {}
     faults = 0
     hits = 0
 
@@ -118,6 +146,7 @@ def simulate_paging(reference_string: list[int], capacity: int, policy: str = "l
         if page in frames:
             hits += 1
             last_used[page] = idx
+            freq[page] = freq.get(page, 0) + 1
             continue
 
         faults += 1
@@ -125,6 +154,7 @@ def simulate_paging(reference_string: list[int], capacity: int, policy: str = "l
             frames.append(page)
             fifo_order.append(page)
             last_used[page] = idx
+            freq[page] = 1
             continue
 
         if policy == "fifo":
@@ -133,6 +163,9 @@ def simulate_paging(reference_string: list[int], capacity: int, policy: str = "l
             fifo_order.append(page)
         elif policy == "lru":
             victim = min(frames, key=lambda f: last_used.get(f, -1))
+            frames[frames.index(victim)] = page
+        elif policy == "lfu":
+            victim = min(frames, key=lambda f: (freq.get(f, 0), last_used.get(f, -1)))
             frames[frames.index(victim)] = page
         elif policy == "optimal":
             future = reference_string[idx + 1 :]
@@ -145,6 +178,7 @@ def simulate_paging(reference_string: list[int], capacity: int, policy: str = "l
         else:
             raise ValueError(f"Unsupported paging policy: {policy}")
         last_used[page] = idx
+        freq[page] = 1
 
     total = len(reference_string) or 1
     return {
@@ -154,6 +188,38 @@ def simulate_paging(reference_string: list[int], capacity: int, policy: str = "l
         "faults": faults,
         "hit_ratio": round(hits / total, 4),
     }
+
+
+def detect_wait_for_deadlock(wait_graph: dict[str, list[str]]) -> tuple[bool, list[str]]:
+    """Detects circular wait deadlocks in a Wait-For Graph using 3-color DFS."""
+    state: dict[str, int] = {}  # 0=unvisited, 1=visiting, 2=done
+    parent: dict[str, str] = {}
+
+    def dfs(u: str) -> list[str] | None:
+        state[u] = 1
+        for v in wait_graph.get(u, []):
+            if state.get(v, 0) == 1:
+                cycle = [v, u]
+                curr = u
+                while curr in parent and parent[curr] != v:
+                    curr = parent[curr]
+                    cycle.append(curr)
+                cycle.append(v)
+                return list(reversed(cycle))
+            if state.get(v, 0) == 0:
+                parent[v] = u
+                found = dfs(v)
+                if found:
+                    return found
+        state[u] = 2
+        return None
+
+    for node in wait_graph:
+        if state.get(node, 0) == 0:
+            cycle = dfs(node)
+            if cycle:
+                return True, cycle
+    return False, []
 
 
 def bankers_safety_check(
